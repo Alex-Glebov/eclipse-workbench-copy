@@ -44,6 +44,19 @@ def test_nul_byte_beyond_first_8kb_is_not_detected(tmp_path):
     assert wb.is_probably_text(str(path)) is True
 
 
+def test_multibyte_character_cut_by_the_8kb_boundary_is_still_text(tmp_path):
+    """The sniff decodes incrementally, so a split character is not an error."""
+    path = tmp_path / "boundary.txt"
+    path.write_bytes(b"a" * 8191 + "\u00e9".encode("utf-8") + b"tail\n")
+    assert wb.is_probably_text(str(path)) is True
+
+
+def test_invalid_utf8_inside_the_first_8kb_is_rejected(tmp_path):
+    path = tmp_path / "bad.txt"
+    path.write_bytes(b"a" * 100 + b"\xff\xfe" + b"b" * 100)
+    assert wb.is_probably_text(str(path)) is False
+
+
 def test_latin1_text_is_rejected(tmp_path):
     path = tmp_path / "legacy.properties"
     path.write_bytes("caf\u00e9=/ws/old\n".encode("latin-1"))

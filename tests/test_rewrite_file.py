@@ -1,8 +1,8 @@
-"""Unit tests for EclipseWorkBench_copy.rewrite_file.
+"""Unit tests for EclipseWorkBench_copy.rewrite_file and plan_rewrite.
 
 old_variants / new_variants are passed explicitly here so the tests exercise
 the rewriting logic itself and not the variant ordering (see
-tests/test_known_defects.py for that).
+tests/test_regressions.py and tests/test_normalize_variants.py for that).
 """
 
 from __future__ import annotations
@@ -162,3 +162,46 @@ def test_file_without_trailing_newline_keeps_its_shape(tmp_path):
 
     assert wb.rewrite_file(str(path), ["/old/ws"], ["/new/ws"], record) == 1
     assert path.read_text(encoding="utf-8") == "path=/new/ws"
+
+
+def test_plan_rewrite_returns_new_text_and_count(tmp_path):
+    updated, count = wb.plan_rewrite(
+        "a=/old/ws\nb=/old/ws\n", ["/old/ws"], ["/new/ws"]
+    )
+
+    assert count == 2
+    assert updated == "a=/new/ws\nb=/new/ws\n"
+
+
+def test_dry_run_reports_without_writing(tmp_path):
+    path = tmp_path / "f.txt"
+    path.write_text("a=/old/ws\n", encoding="utf-8")
+    log, record = _messages()
+
+    count = wb.rewrite_file(str(path), ["/old/ws"], ["/new/ws"], record, dry_run=True)
+
+    assert count == 1
+    assert path.read_text(encoding="utf-8") == "a=/old/ws\n"
+    assert any(m.startswith("Would rewrite ") for m in log)
+    assert any("1 replacement(s)" in m for m in log)
+
+
+def test_rel_path_is_used_in_the_log_message(tmp_path):
+    path = tmp_path / "prefs.txt"
+    path.write_text("a=/old/ws\n", encoding="utf-8")
+    log, record = _messages()
+
+    wb.rewrite_file(str(path), ["/old/ws"], ["/new/ws"], record, rel="sub/prefs.txt")
+
+    assert log and log[0].endswith("Rewrote sub/prefs.txt: 1 replacement(s)")
+
+
+def test_dry_run_does_not_log_when_nothing_matches(tmp_path):
+    path = tmp_path / "f.txt"
+    path.write_text("nothing here\n", encoding="utf-8")
+    log, record = _messages()
+
+    assert wb.rewrite_file(
+        str(path), ["/old/ws"], ["/new/ws"], record, dry_run=True
+    ) == 0
+    assert log == []

@@ -84,14 +84,28 @@ def test_file_metadata_is_preserved(tmp_path):
     assert int(os.stat(tmp_path / "dst" / "f.txt").st_mtime) == stamp
 
 
-def test_existing_destination_directory_is_refused(tmp_path):
+def test_existing_empty_destination_directory_is_accepted(tmp_path):
     src = tmp_path / "src"
     src.mkdir()
+    (src / "f.txt").write_text("x", encoding="utf-8")
     dst = tmp_path / "dst"
     dst.mkdir()
     _, record = _messages()
 
-    with pytest.raises(FileExistsError, match="Destination already exists"):
+    wb.copy_tree(str(src), str(dst), record)
+
+    assert (dst / "f.txt").read_text(encoding="utf-8") == "x"
+
+
+def test_non_empty_destination_directory_is_refused(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    dst = tmp_path / "dst"
+    dst.mkdir()
+    (dst / "old.txt").write_text("old", encoding="utf-8")
+    _, record = _messages()
+
+    with pytest.raises(FileExistsError, match="Destination already exists and is not empty"):
         wb.copy_tree(str(src), str(dst), record)
 
 

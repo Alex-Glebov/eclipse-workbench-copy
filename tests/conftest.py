@@ -96,8 +96,9 @@ def run_main(monkeypatch):
 def run_script():
     """Run the script as a real subprocess and return the CompletedProcess.
 
-    ``hash_seed`` pins ``PYTHONHASHSEED``, which matters because
-    ``normalize_variants`` sorts a set (see tests/test_known_defects.py).
+    ``hash_seed`` pins ``PYTHONHASHSEED``, which the regression tests in
+    tests/test_regressions.py use to prove that the rewritten path style does
+    not depend on the hash seed any more.
     """
 
     def _run(*args, hash_seed=None, cwd=None):

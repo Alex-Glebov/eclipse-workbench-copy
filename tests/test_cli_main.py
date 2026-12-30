@@ -12,16 +12,6 @@ import os
 import pytest
 
 
-def _norm(text: str) -> str:
-    """Compare paths ignoring slash style.
-
-    normalize_variants() can pair a forward-slash old path with a backslash new
-    path (see tests/test_known_defects.py), so functional tests assert on the
-    slash-normalised text while the defect test pins the exact style.
-    """
-    return text.replace("\\", "/")
-
-
 def _populate(src, files=()):
     """Write files whose content embeds ``src``; return the written mapping."""
     written = {}
@@ -40,10 +30,6 @@ def _populate(src, files=()):
 
 
 def test_successful_run_copies_and_rewrites(make_workspace, run_main, tmp_path):
-    # Names deliberately do not extend each other ("ws_alpha" -> "ws_beta"): when
-    # the destination name is a prefix-extension of the source name ("ws" ->
-    # "ws_new") a defective variant pairing can substitute the path twice, see
-    # tests/test_known_defects.py.
     src = make_workspace("ws_alpha")
     _populate(
         src,
@@ -66,9 +52,9 @@ def test_successful_run_copies_and_rewrites(make_workspace, run_main, tmp_path):
     prefs = (dst / ".metadata/.plugins/org.eclipse.debug.core/prefs.txt").read_text(
         encoding="utf-8"
     )
-    assert _norm(prefs) == _norm(f"last={dst}/project\n")
+    assert prefs == f"last={dst}/project\n"
     classpath = (dst / "MyProject" / ".classpath").read_text(encoding="utf-8")
-    assert _norm(classpath) == _norm(f'<classpathentry path="{dst}/MyProject/src"/>\n')
+    assert classpath == f'<classpathentry path="{dst}/MyProject/src"/>\n'
     assert (dst / ".metadata/.plugins/other.txt").read_text(encoding="utf-8") == (
         "unrelated value\n"
     )
@@ -192,15 +178,53 @@ def test_relative_arguments_are_accepted(make_workspace, run_main, monkeypatch, 
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.parametrize("extra", [0, 1, 3])
-def test_wrong_argument_count_prints_usage(run_main, make_workspace, tmp_path, extra):
+def test_no_arguments_defaults_to_current_directory(
+    make_workspace, run_main, monkeypatch
+):
+    """Both locations default to the current directory, i.e. the same path."""
     src = make_workspace()
-    args = [src, tmp_path / "ws_new", tmp_path / "ws_third"][:extra]
+    monkeypatch.chdir(src)
 
-    exit_code, out = run_main(*args)
+    exit_code, out = run_main()
 
     assert exit_code == 1
-    assert "Usage:" in out
+    assert "source and destination are the same directory" in out
+    assert "--dest PATH" in out
+    assert "Cancelled: nothing was copied." in out
+
+
+def test_unknown_option_is_rejected(run_main, tmp_path):
+    exit_code, out = run_main("--nope", tmp_path / "ws_new")
+
+    assert exit_code == 1
+    assert "unknown option: --nope" in out
+    assert "usage: EclipseWorkBench_copy.py" in out
+
+
+def test_option_without_value_is_rejected(run_main):
+    exit_code, out = run_main("--source")
+
+    assert exit_code == 1
+    assert "--source needs a path argument" in out
+    assert "usage: EclipseWorkBench_copy.py" in out
+
+
+def test_option_given_twice_is_rejected(run_main, make_workspace):
+    src = make_workspace()
+
+    exit_code, out = run_main("--source", src, "--source", src)
+
+    assert exit_code == 1
+    assert "--source given more than once" in out
+
+
+def test_extra_path_argument_is_rejected(run_main, make_workspace, tmp_path):
+    src = make_workspace()
+
+    exit_code, out = run_main(src, tmp_path / "a", tmp_path / "b")
+
+    assert exit_code == 1
+    assert "unexpected extra path argument" in out
 
 
 def test_missing_source_directory_is_reported(run_main, tmp_path):
@@ -246,6 +270,18 @@ def test_existing_destination_is_refused(make_workspace, run_main, tmp_path):
     assert not (dst / "copyworkbench.log").exists()
 
 
+def test_existing_empty_destination_is_allowed(make_workspace, run_main, tmp_path):
+    src = make_workspace()
+    dst = tmp_path / "ws_new"
+    dst.mkdir()
+
+    exit_code, out = run_main(src, dst)
+
+    assert exit_code is None
+    assert (dst / "copyworkbench.log").is_file()
+    assert "Copied tree:" in out
+
+
 # --------------------------------------------------------------------------- #
 # real subprocess runs
 # --------------------------------------------------------------------------- #
@@ -268,3 +304,230 @@ def test_cli_subprocess_failure_exit_code(run_script, tmp_path):
 
     assert result.returncode == 1
     assert "ERROR: source directory does not exist" in result.stdout
+
+
+# --------------------------------------------------------------------------- #
+# switches --source / --dest
+# --------------------------------------------------------------------------- #
+
+
+def test_source_and_dest_switches(make_workspace, run_main, tmp_path):
+    src = make_workspace()
+    _populate(src, [(".metadata/.plugins/prefs.txt", "last={root}\n")])
+    dst = tmp_path / "ws_new"
+
+    exit_code, out = run_main("--source", src, "--dest", dst)
+
+    assert exit_code is None
+    assert (dst / "copyworkbench.log").is_file()
+    assert (dst / ".metadata/.plugins/prefs.txt").read_text(encoding="utf-8") == (
+        f"last={dst}\n"
+    )
+
+
+def test_equals_form_of_the_switches(make_workspace, run_main, tmp_path):
+    src = make_workspace()
+    dst = tmp_path / "ws_new"
+
+    exit_code, _ = run_main(f"--source={src}", f"--dest={dst}")
+
+    assert exit_code is None
+    assert dst.is_dir()
+
+
+def test_positional_path_fills_the_missing_switch(make_workspace, run_main, tmp_path):
+    src = make_workspace()
+    dst = tmp_path / "ws_new"
+
+    exit_code, _ = run_main("--source", src, dst)
+
+    assert exit_code is None
+    assert (dst / "copyworkbench.log").is_file()
+
+
+def test_source_defaults_to_the_current_directory(
+    make_workspace, run_main, tmp_path, monkeypatch
+):
+    src = make_workspace()
+    _populate(src, [(".metadata/.plugins/prefs.txt", "last={root}\n")])
+    dst = tmp_path / "ws_new"
+    monkeypatch.chdir(src)
+
+    exit_code, _ = run_main("--dest", dst)
+
+    assert exit_code is None
+    assert (dst / ".metadata/.plugins/prefs.txt").read_text(encoding="utf-8") == (
+        f"last={dst}\n"
+    )
+
+
+def test_destination_defaults_to_the_current_directory(
+    make_workspace, run_main, tmp_path, monkeypatch
+):
+    src = make_workspace()
+    busy = tmp_path / "busy"
+    busy.mkdir()
+    (busy / "busy.txt").write_text("x", encoding="utf-8")
+    monkeypatch.chdir(busy)
+
+    exit_code, out = run_main("--source", src)
+
+    assert exit_code == 1
+    assert "destination already exists and is not empty" in out
+
+
+# --------------------------------------------------------------------------- #
+# --dry-run
+# --------------------------------------------------------------------------- #
+
+
+def _snapshot(root):
+    """Return {relative path: bytes} for every file under ``root``."""
+    data = {}
+    for dirpath, _dirnames, filenames in os.walk(root):
+        for name in filenames:
+            path = os.path.join(dirpath, name)
+            data[os.path.relpath(path, root)] = open(path, "rb").read()
+    return data
+
+
+def test_dry_run_reports_and_writes_nothing(make_workspace, run_main, tmp_path):
+    src = make_workspace()
+    _populate(
+        src,
+        [
+            (".metadata/.plugins/prefs.txt", "a={root}\nb={root}\n"),
+            ("Proj/.classpath", '<cp path="{root}/Proj"/>\n'),
+        ],
+    )
+    before = _snapshot(src)
+    dst = tmp_path / "ws_new"
+    prefs_rel = os.path.join(".metadata", ".plugins", "prefs.txt")
+    classpath_rel = os.path.join("Proj", ".classpath")
+
+    exit_code, out = run_main("--dry-run", "--source", src, "--dest", dst)
+
+    assert exit_code is None
+    assert "DRY RUN - nothing will be written" in out
+    assert f"Would rewrite {prefs_rel}: 2 replacement(s)" in out
+    assert f"Would rewrite {classpath_rel}: 1 replacement(s)" in out
+    assert (
+        "DRY RUN summary: 2 text files scanned, 2 would be modified, "
+        "3 total replacements. Nothing was written." in out
+    )
+    assert not dst.exists()
+    assert _snapshot(src) == before
+
+
+def test_dry_run_counts_match_the_real_run(make_workspace, run_main, tmp_path):
+    src = make_workspace()
+    _populate(
+        src,
+        [
+            (".metadata/.plugins/prefs.txt", "a={root}\nb={root}\n"),
+            ("Proj/.classpath", '<cp path="{root}/Proj"/>\n'),
+        ],
+    )
+
+    _, dry_out = run_main("--dry-run", "--source", src, "--dest", tmp_path / "ws_new")
+    exit_code, real_out = run_main("--source", src, "--dest", tmp_path / "ws_new2")
+
+    assert exit_code is None
+    assert "2 text files scanned, 2 would be modified, 3 total replacements." in dry_out
+    assert "Scan complete: 2 text files scanned, 2 modified, 3 total replacements." in (
+        real_out
+    )
+
+
+def test_dry_run_cancels_on_problems(make_workspace, run_main, tmp_path):
+    src = make_workspace(metadata=False)
+
+    exit_code, out = run_main("--dry-run", "--source", src, "--dest", tmp_path / "new")
+
+    assert exit_code == 1
+    assert "is not an Eclipse workspace" in out
+    assert "DRY RUN" not in out
+    assert not (tmp_path / "new").exists()
+
+
+# --------------------------------------------------------------------------- #
+# --help
+# --------------------------------------------------------------------------- #
+
+
+def test_help_explains_switches_and_actual_values(
+    make_workspace, run_main, tmp_path, monkeypatch
+):
+    src = make_workspace()
+    dst = tmp_path / "ws_new"
+    monkeypatch.chdir(tmp_path)
+
+    exit_code, out = run_main("--help", "--source", src, "--dest", dst)
+
+    assert exit_code == 0
+    for switch in ("--help", "--source", "--dest", "--dry-run"):
+        assert switch in out
+    assert "Values for this invocation:" in out
+    assert f"current directory : {tmp_path}" in out
+    assert f"source            : {src}  [given]" in out
+    assert f"destination       : {dst}  [given]" in out
+    assert "dry run           : no" in out
+    assert "Checks for the current values: all clear." in out
+    assert "WARNING" not in out
+    assert not dst.exists()
+
+
+def test_help_shows_the_current_directory_as_the_default(
+    make_workspace, run_main, monkeypatch
+):
+    src = make_workspace()
+    monkeypatch.chdir(src)
+
+    exit_code, out = run_main("--help")
+
+    assert exit_code == 0
+    assert f"current directory : {src}" in out
+    assert f"source            : {src}  [default: current directory]" in out
+    assert f"destination       : {src}  [default: current directory]" in out
+    assert "dry run           : no" in out
+
+
+def test_help_reports_the_dry_run_flag(make_workspace, run_main, tmp_path):
+    src = make_workspace()
+    dst = tmp_path / "ws_new"
+
+    exit_code, out = run_main("--help", "--dry-run", "--source", src, "--dest", dst)
+
+    assert exit_code == 0
+    assert "dry run           : yes" in out
+
+
+def test_help_warns_about_the_current_values(make_workspace, run_main, monkeypatch):
+    bad = make_workspace("no_metadata", metadata=False, files={"a.txt": "x\n"})
+    monkeypatch.chdir(bad)
+
+    exit_code, out = run_main("--help")
+
+    assert exit_code == 0
+    assert "Warnings for the current values:" in out
+    assert "WARNING: source and destination are the same directory" in out
+    assert "WARNING: " in out and "is not an Eclipse workspace" in out
+    assert "WARNING: destination already exists and is not empty" in out
+
+
+def test_help_short_form(make_workspace, run_main, tmp_path):
+    src = make_workspace()
+
+    exit_code, out = run_main("-h", "--source", src, "--dest", tmp_path / "ws_new")
+
+    assert exit_code == 0
+    assert "Options:" in out
+
+
+def test_help_via_subprocess(run_script):
+    result = run_script("--help")
+
+    assert result.returncode == 0
+    assert "--source" in result.stdout
+    assert "--dest" in result.stdout
+    assert "Values for this invocation:" in result.stdout

@@ -6,9 +6,10 @@
 # ~/Documents/Dev/Python). Override with TEST_VENV=/path/to/venv.
 #
 # Usage:
-#   bash tests/run_tests.sh              # whole suite (defects reported as xfail)
-#   bash tests/run_tests.sh -m known_defect -rx   # only the pinned defects
-#   bash tests/run_tests.sh -k rewrite   # any other pytest arguments are passed on
+#   bash tests/run_tests.sh              # whole suite
+#   bash tests/run_tests.sh -k guard     # only the cancel guards
+#   bash tests/run_tests.sh -k regressions   # only the fixed-defect regressions
+#   bash tests/run_tests.sh -x -q        # any other pytest arguments are passed on
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
