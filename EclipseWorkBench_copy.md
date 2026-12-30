@@ -104,15 +104,73 @@ Example log excerpt:
 - Run once, open the new workspace, and check that projects build. If something
   looks wrong, the original is untouched — just delete the new folder and retry.
 
+## Tests
+
+The suite lives in `tests/`. The utility itself needs nothing beyond the Python
+standard library, but the tests need **pytest**, which is not part of it — so
+they must run from a Python environment that has pytest installed, i.e. a
+virtual environment (`venv`). Any such environment will do: a shared one used
+for several projects, or a fresh one:
+
+```bash
+python -m venv <venv> && <venv>/bin/pip install pytest
+```
+
+`tests/run_tests.sh` runs the whole suite and forwards any extra arguments to
+pytest. It takes the interpreter from `$TEST_VENV`, which defaults to the shared
+venv used by the other projects on this machine:
+
+```bash
+bash tests/run_tests.sh                          # whole suite
+bash tests/run_tests.sh -m known_defect -rx      # only the pinned defects
+TEST_VENV=<venv> bash tests/run_tests.sh -q      # run with another venv
+```
+
+Or, with a venv that has pytest installed, activate it and call pytest directly
+from the repository root:
+
+```bash
+source <venv>/bin/activate
+(.venv)>>> python -m pytest -q
+```
+
+`tests/test_known_defects.py` pins confirmed defects as `xfail(strict=True)`:
+those tests assert the *correct* behaviour, fail today, and turn into an XPASS
+failure as soon as the code is fixed (the prompt to drop the marker). Current
+known defects:
+
+1. `normalize_variants()` sorts a set by length only, so the equal-length
+   forward-slash and backslash variants have no defined order; the
+   old/new lists can be paired cross-style, rewriting `/x/ws` to `\x\ws_new`,
+   and when the destination name extends the source name (`ws` → `ws_new`) the
+   path is substituted twice (`ws_new_new`).
+2. `rewrite_file()` reads with universal newlines and writes with
+   `newline=''`, so CRLF files lose their carriage returns.
+3. `is_probably_text()` decodes only the first 8192 bytes, so a multi-byte
+   UTF-8 character straddling that offset makes a text file look binary and its
+   stale paths are never rewritten.
+4. The rewrite pass follows symlinks, so a symlink pointing outside the copied
+   tree rewrites the file it points at (possibly in the original workspace).
+
 ## Project layout
 
 ```
 .
-├── copy_workbench.py   # the utility
-└── README.md           # this file
+├── src/EclipseWorkBench_copy.py   # the utility (PyDev source folder)
+├── tests/                         # pytest suite
+│   ├── conftest.py                # fixtures: fake workspace, in-process CLI, subprocess CLI
+│   ├── test_is_eclipse_workspace.py
+│   ├── test_is_probably_text.py
+│   ├── test_normalize_variants.py
+│   ├── test_copy_tree.py
+│   ├── test_rewrite_file.py
+│   ├── test_cli_main.py           # end-to-end main() + real CLI runs
+│   ├── test_known_defects.py      # strict xfails documenting the bugs above
+│   └── run_tests.sh
+├── pytest.ini                     # testpaths=tests, pythonpath=src, known_defect marker
+└── EclipseWorkBench_copy.md       # this file
 ```
 
 ## License
 
 MIT — do whatever you want. No warranty; use at your own risk.
-```

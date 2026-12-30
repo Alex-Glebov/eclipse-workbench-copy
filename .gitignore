@@ -1,0 +1,14 @@
+# Python build/test artefacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Editor / agent scratch files (per project rule: never commit, never delete)
+cline --id *
+.commitmessage
+
+# Local test scratch
+tests/.tmp/
